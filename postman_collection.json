@@ -1,0 +1,87 @@
+{
+  "info": {
+    "name": "LinkedIn Insights Microservice",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000" },
+    { "key": "page_id", "value": "deepsolv" }
+  ],
+  "item": [
+    {
+      "name": "Get Page Details (scrapes if not present)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}"
+      }
+    },
+    {
+      "name": "Force Refresh Page",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/refresh"
+      }
+    },
+    {
+      "name": "List / Search / Filter Pages",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/v1/pages?name=&industry=&min_followers=20000&max_followers=40000&page=1&size=10",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "pages"],
+          "query": [
+            { "key": "name", "value": "" },
+            { "key": "industry", "value": "" },
+            { "key": "min_followers", "value": "20000" },
+            { "key": "max_followers", "value": "40000" },
+            { "key": "page", "value": "1" },
+            { "key": "size", "value": "10" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Page Employees",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/employees?page=1&size=10"
+      }
+    },
+    {
+      "name": "Get Page Posts",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/posts?page=1&size=15"
+      }
+    },
+    {
+      "name": "Get Single Post Detail",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/posts/1"
+      }
+    },
+    {
+      "name": "Get Post Comments",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/posts/1/comments?page=1&size=10"
+      }
+    },
+    {
+      "name": "Get AI Summary of Page",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/pages/{{page_id}}/ai-summary"
+      }
+    },
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/health"
+      }
+    }
+  ]
+}
