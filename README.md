@@ -1,122 +1,96 @@
 # LinkedIn Insights Microservice
 
-A backend service that scrapes LinkedIn company pages, stores the data with proper relational structure (Page, Employees, Posts, Comments), and exposes REST APIs to query and filter this data.
+Backend service for the Deepsolv SDE Intern assignment. Takes a LinkedIn company page id, scrapes/stores its data, and serves it back through a REST API with filtering, pagination, and a few extras (AI summary, caching, S3 mirroring).
 
-Built for the Deepsolv SDE Intern assignment.
+## Stack
 
-## Tech Stack
+- FastAPI, fully async
+- MySQL via SQLAlchemy 2.0 (async, aiomysql driver)
+- Redis for caching page lookups
+- httpx + BeautifulSoup for scraping
+- OpenAI for the AI summary bonus (optional, falls back if no key)
+- S3 for mirroring images (optional, falls back to local disk)
+- Docker + docker-compose for running the whole thing together
 
-- **Framework**: FastAPI (async)
-- **Database**: MySQL, accessed via SQLAlchemy 2.0 (async ORM, `aiomysql` driver)
-- **Cache**: Redis, TTL based caching on page detail lookups
-- **Scraping**: `httpx` + `BeautifulSoup4`
-- **Storage**: AWS S3 for mirroring profile/post images, with local disk fallback when no AWS credentials are configured
-- **AI Summary**: OpenAI API, with a rule based fallback summary when no API key is configured
-- **Containerization**: Docker + docker-compose (API, MySQL, Redis)
+## About the scraper
 
-## Why scraping falls back to generated data
+LinkedIn locks company pages behind a login wall pretty aggressively, so scraping it anonymously doesn't reliably work — it needs an authenticated `li_at` cookie to get anything real back. I built it so the scraper tries a real HTML scrape first, and if that fails it falls back to a mock data generator that's seeded off the `page_id`, so the same page always generates the same data and the whole thing stays demoable without needing LinkedIn credentials on hand.
 
-LinkedIn aggressively blocks anonymous/automated scraping of company pages behind a login wall. The service first attempts a real scrape of the public page HTML. If that fails (which it usually will without a valid authenticated `li_at` session cookie), it falls back to a deterministic mock data generator seeded on the `page_id`, so every run is demoable and repeatable without needing LinkedIn credentials. If you have a valid `li_at` cookie, drop it into `LINKEDIN_LI_AT_COOKIE` in `.env` and the primary scraper will be used instead.
+If you do have a valid `li_at` cookie, put it in `.env` as `LINKEDIN_LI_AT_COOKIE` and it'll try the real scrape.
 
-This design (`BaseScraper` interface with `LinkedInHTMLScraper` and `MockDataScraper` implementations, orchestrated by `ScraperService`) means swapping in a different scraping strategy (Selenium, a paid proxy/scraping API, official LinkedIn API access) later only requires implementing `BaseScraper` and doesn't touch any other layer.
+Scraper logic lives behind a `BaseScraper` interface (`LinkedInHTMLScraper` + `MockDataScraper`), so if I wanted to swap in something like Selenium or a paid scraping API later, that's the only place I'd touch.
 
-## Project Structure
+## Structure
 
 ```
-linkedin-insights/
-├── app/
-│   ├── main.py                 FastAPI app, startup, routers
-│   ├── config.py                Settings via pydantic-settings
-│   ├── database.py              Async engine/session, Base
-│   ├── exceptions.py
-│   ├── models/                  SQLAlchemy ORM models
-│   │   ├── page.py
-│   │   ├── employee.py
-│   │   ├── post.py
-│   │   └── comment.py
-│   ├── schemas/                 Pydantic request/response models
-│   ├── services/
-│   │   ├── scraper.py           Scraping strategies
-│   │   ├── cache.py             Redis cache wrapper
-│   │   ├── storage.py           S3 / local media mirroring
-│   │   └── ai_summary.py        OpenAI powered page summary
-│   ├── repositories/
-│   │   └── page_repository.py   All DB access for Page/Employee/Post/Comment
-│   └── routers/
-│       └── pages.py             All /api/v1/pages endpoints
-├── static/media/                 Local fallback for mirrored images
-├── requirements.txt
-├── Dockerfile
-├── docker-compose.yml
-├── postman_collection.json
-├── .env.example
-└── README.md
+app/
+├── main.py              app setup, startup hook, router registration
+├── config.py            env-based settings
+├── database.py          async engine/session
+├── exceptions.py
+├── models/              SQLAlchemy models: page, employee, post, comment
+├── schemas/             pydantic in/out models
+├── services/
+│   ├── scraper.py       scraping + fallback
+│   ├── cache.py         redis wrapper
+│   ├── storage.py       s3 / local media
+│   └── ai_summary.py    openai + fallback summary
+├── repositories/
+│   └── page_repository.py
+└── routers/
+    └── pages.py
+static/media/            local fallback for images
 ```
 
-The layering (router → repository → model, with scraping/cache/storage/AI as independent services) keeps each class responsible for exactly one thing, so the API layer never talks to the DB directly and the scraping logic can be swapped without touching routers.
+Router → repository → model, with scraping/caching/storage/AI kept as separate services. Mainly so the API layer isn't touching the DB directly and I can swap scraping strategy without touching routes.
 
-## Database Schema
+## DB schema
 
-- **pages**: core page attributes (name, industry, follower_count, head_count, specialities, ai_summary, ...)
-- **employees**: `page_id` FK → pages, one row per person scraped as working there
-- **posts**: `page_id` FK → pages, up to ~25 most recent posts
-- **comments**: `post_id` FK → posts
+- `pages` — name, industry, follower_count, head_count, specialities, ai_summary, etc.
+- `employees` — FK to pages, one row per person scraped off the page
+- `posts` — FK to pages, up to ~25 most recent
+- `comments` — FK to posts
 
-All relationships are cascade-deleted from the page level.
+Cascades down from page on delete.
 
-## Setup
+## Running it
 
-### Option 1: Docker (recommended)
-
+**Docker:**
 ```bash
 cp .env.example .env
 docker-compose up --build
 ```
+Runs at `localhost:8000`, docs at `/docs`.
 
-API will be available at `http://localhost:8000`, interactive docs at `http://localhost:8000/docs`.
-
-### Option 2: Local
-
+**Locally:**
 ```bash
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env
-# make sure MySQL and Redis are running and .env points to them
-
+cp .env.example .env   # point at your own mysql/redis
 uvicorn app.main:app --reload
 ```
 
-## API Reference
+## API
 
-Base path: `/api/v1/pages`
+Base: `/api/v1/pages`
 
-| Method | Path | Description |
+| Method | Path | What it does |
 |---|---|---|
-| GET | `/{page_id}` | Fetch page details. Serves from DB if present, otherwise scrapes in realtime and persists it. Cached in Redis for `CACHE_TTL_SECONDS`. |
-| POST | `/{page_id}/refresh` | Force a fresh scrape, replacing existing DB data for that page. |
-| GET | `/` | List/search pages. Query params: `name`, `industry`, `min_followers`, `max_followers`, `page`, `size`. |
-| GET | `/{page_id}/employees` | Paginated list of people working at the page. |
-| GET | `/{page_id}/posts` | Paginated list of recent posts (most recent first). |
-| GET | `/{page_id}/posts/{post_id}` | Single post with all its comments. |
-| GET | `/{page_id}/posts/{post_id}/comments` | Paginated comments for a post. |
-| GET | `/{page_id}/ai-summary` | AI generated (or fallback rule based) summary of the page, cached on the page row after first generation. |
-| GET | `/health` | Liveness check. |
+| GET | `/{page_id}` | Get page — serves from DB if it exists, otherwise scrapes and stores it. Cached in Redis. |
+| POST | `/{page_id}/refresh` | Force a re-scrape, overwrites what's stored. |
+| GET | `/` | List/search — filter by `name`, `industry`, `min_followers`, `max_followers`. |
+| GET | `/{page_id}/employees` | Paginated. |
+| GET | `/{page_id}/posts` | Paginated, newest first. |
+| GET | `/{page_id}/posts/{post_id}` | Single post + comments. |
+| GET | `/{page_id}/posts/{post_id}/comments` | Paginated. |
+| GET | `/{page_id}/ai-summary` | AI-generated (or rule-based fallback) summary, cached after first run. |
+| GET | `/health` | — |
 
-All list endpoints return the same pagination envelope:
-
+Paginated responses look like:
 ```json
-{
-  "total": 42,
-  "page": 1,
-  "size": 10,
-  "pages": 5,
-  "items": [ ... ]
-}
+{ "total": 42, "page": 1, "size": 10, "pages": 5, "items": [...] }
 ```
-
-### Example
 
 ```bash
 curl http://localhost:8000/api/v1/pages/deepsolv
@@ -124,21 +98,19 @@ curl "http://localhost:8000/api/v1/pages?min_followers=20000&max_followers=40000
 curl "http://localhost:8000/api/v1/pages/deepsolv/posts?page=1&size=15"
 ```
 
-## Postman Collection
+Postman collection is in `postman_collection.json` — just set `base_url` and `page_id` variables after importing.
 
-Import `postman_collection.json` directly into Postman. It uses a `base_url` and `page_id` collection variable, edit those at the top level to point at your running instance.
+## Bonus stuff done
 
-## Bonus Features Implemented
+- AI summary via OpenAI, rule-based fallback if no key set
+- Everything async (db, scraping, cache)
+- S3 image mirroring, local disk if no AWS creds
+- Redis caching w/ TTL, invalidated on refresh
+- Dockerized (api + mysql + redis)
 
-- **AI Summary** (`app/services/ai_summary.py`): calls OpenAI if `OPENAI_API_KEY` is set, otherwise builds a deterministic rule based summary from stored fields so the endpoint always works.
-- **Async everywhere**: DB access via SQLAlchemy async engine, scraping via `httpx.AsyncClient`, cache via `redis.asyncio`.
-- **S3 storage**: `app/services/storage.py` mirrors profile pictures and post images into S3 when AWS credentials are set, otherwise saves to `static/media` and serves them from the API itself.
-- **Redis caching**: page detail responses are cached with a configurable TTL (`CACHE_TTL_SECONDS`, defaults to 300s) and invalidated on refresh.
-- **Docker**: `Dockerfile` + `docker-compose.yml` bring up the API, MySQL and Redis together.
+## A few notes
 
-## Notes / Assumptions
-
-- `head_count` is stored as the LinkedIn style range string (e.g. `51-200`) rather than a single number, matching what LinkedIn itself displays.
-- `specialities` is stored as a JSON array column.
-- Posts are capped at ~25 per page and sorted by `posted_at` descending on read.
-- Since real LinkedIn scraping requires an authenticated session, the mock generator is seeded deterministically per `page_id` so re-running scrapes for the same page id before it exists in the DB is repeatable.
+- `head_count` is stored as a range string (`51-200`) like LinkedIn shows it, not a single number
+- `specialities` is a JSON array column
+- Posts capped around 25, sorted newest-first on read
+- Mock generator is seeded per `page_id` so it's repeatable across runs — real scraping needs an authenticated session which I didn't want to depend on for a demo
